@@ -1,0 +1,67 @@
+name: giant-render
+on: [push, workflow_dispatch]
+permissions: {contents: write}
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - {i: 0, s: 0, e: 364}
+          - {i: 1, s: 365, e: 729}
+          - {i: 2, s: 730, e: 1094}
+          - {i: 3, s: 1095, e: 1459}
+          - {i: 4, s: 1460, e: 1824}
+          - {i: 5, s: 1825, e: 2189}
+          - {i: 6, s: 2190, e: 2554}
+          - {i: 7, s: 2555, e: 2918}
+          - {i: 8, s: 2919, e: 3282}
+          - {i: 9, s: 3283, e: 3646}
+          - {i: 10, s: 3647, e: 4010}
+          - {i: 11, s: 4011, e: 4374}
+          - {i: 12, s: 4375, e: 4738}
+          - {i: 13, s: 4739, e: 5102}
+          - {i: 14, s: 5103, e: 5466}
+          - {i: 15, s: 5467, e: 5830}
+          - {i: 16, s: 5831, e: 6194}
+          - {i: 17, s: 6195, e: 6558}
+          - {i: 18, s: 6559, e: 6922}
+          - {i: 19, s: 6923, e: 7286}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o giant-render.zip
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2t64 fontconfig fonts-liberation || sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2 fontconfig
+      - working-directory: animated-shorts-kit/code
+        run: npm install --no-audit --no-fund
+      - working-directory: animated-shorts-kit/code
+        env: {VIDEO: 13_giant}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts Video out/chunk-${{ matrix.i }}.mp4 --frames=${{ matrix.s }}-${{ matrix.e }} --concurrency=2 --gl=swangle --codec=h264 --crf=18 --image-format=jpeg --jpeg-quality=92 --timeout=240000 --log=error
+          ffprobe -v error -show_entries stream=width,height,nb_frames -of csv=p=0 out/chunk-${{ matrix.i }}.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: 'chunk-${{ matrix.i }}', path: 'animated-shorts-kit/code/out/chunk-${{ matrix.i }}.mp4', retention-days: 7}
+  stitch:
+    needs: chunk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: chunk-*, path: chunks, merge-multiple: true}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for i in $(seq 0 19); do echo "file '$PWD/chunks/chunk-$i.mp4'"; done > concat.txt
+          ffmpeg -y -v error -f concat -safe 0 -i concat.txt -c copy giant-HD.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_type,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 giant-HD.mp4
+          gh release create "giant-${{ github.run_number }}" giant-HD.mp4 --title "Giant HD" --notes "1080x1920 captions off, voice Mark 242.364s unchanged, 7287 frames, 80 scenes"
+      - uses: actions/upload-artifact@v4
+        with: {name: final-HD, path: giant-HD.mp4, retention-days: 7}
